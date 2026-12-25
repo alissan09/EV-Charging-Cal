@@ -1,3 +1,4 @@
+```
 <!doctype html>
 <html lang="th">
 <head>
@@ -121,16 +122,22 @@ select:focus{border-color:#68c994;box-shadow:0 0 0 3px #1c4b32}
       </div>
     </div>
 
+    <div class="field unit">
+      <label class="label" for="eff">ประสิทธิภาพการชาร์จ</label>
+      <input id="eff" type="number" min="50" max="100" step="1" value="90">
+      <small>% · สมมติฐานปรับได้</small>
+    </div>
+
     <div class="two">
       <div class="field unit">
-        <label class="label" for="eff">ประสิทธิภาพการชาร์จ</label>
-        <input id="eff" type="number" min="50" max="100" step="1" value="90">
-        <small>% · สมมติฐานปรับได้</small>
+        <label class="label" for="chargeStart">เริ่มชาร์จ</label>
+        <input id="chargeStart" type="time" value="00:59">
+        <small>แก้ไขเวลาได้ ระบบคำนวณเวลาถอดสายให้</small>
       </div>
       <div class="field unit">
         <label class="label" for="unplug">ต้องการถอดสายชาร์จตอน</label>
         <input id="unplug" type="time" value="07:00">
-        <small>ระบบคำนวณเวลาเสียบชาร์จให้อัตโนมัติ</small>
+        <small>แก้ไขเวลาได้ ระบบคำนวณเวลาเริ่มชาร์จให้</small>
       </div>
     </div>
 
@@ -178,9 +185,12 @@ select:focus{border-color:#68c994;box-shadow:0 0 0 3px #1c4b32}
 
 <script>
 const $ = id => document.getElementById(id);
-const ids = ['start','target','capacity','power','eff','unplug'];
+const ids = ['start','target','capacity','power','eff'];
 
 const fmt = n => n.toLocaleString('en-US',{maximumFractionDigits:1,minimumFractionDigits:1});
+
+// จำว่าผู้ใช้แก้ไขช่องเวลาใดล่าสุด เพื่อใช้ช่องนั้นเป็นตัวตั้ง
+let activeTimeField = 'unplug';
 
 // Spec ของแต่ละรุ่นรถ
 const carSpecs = {
@@ -188,6 +198,32 @@ const carSpecs = {
   geely: { name: 'Geely EX2 Max', battery: 39.4, maxAC: 6.6 },
   chery: { name: 'Chery Q Quint', battery: 41.3, maxAC: 6.6 }
 };
+
+// แปลงเวลา HH:MM เป็นจำนวนนาที
+function timeToMinutes(value) {
+  if (!value || !value.includes(':')) return null;
+  const [h, m] = value.split(':').map(Number);
+  if (!Number.isInteger(h) || !Number.isInteger(m)) return null;
+  return h * 60 + m;
+}
+
+// แปลงนาทีให้เป็นเวลา HH:MM โดยรองรับการข้ามวัน
+function minutesToTime(totalMinutes) {
+  const normalized = ((totalMinutes % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(normalized / 60)).padStart(2, '0');
+  const mm = String(normalized % 60).padStart(2, '0');
+  return { value: `${hh}:${mm}`, clock: `${hh}:${mm}` };
+}
+
+// แสดงจำนวนวันที่เวลาเลื่อนไปจากวันตั้งต้น
+function dayText(dayOffset) {
+  if (dayOffset === 0) return '';
+  if (dayOffset === 1) return ' (วันถัดไป)';
+  if (dayOffset === -1) return ' (วันก่อนหน้า)';
+  return dayOffset > 0
+    ? ` (${dayOffset} วันถัดไป)`
+    : ` (${Math.abs(dayOffset)} วันก่อนหน้า)`;
+}
 
 // เมื่อเลือก dropdown → อัปเดต battery + max AC อัตโนมัติ
 function updateCarSpecs(carId) {
@@ -200,25 +236,22 @@ function updateCarSpecs(carId) {
   calc();
 }
 
-// Bind event ของ dropdown
 $('carSelect').addEventListener('change', e => updateCarSpecs(e.target.value));
 
-// ฟังก์ชันคำนวณหลัก
+// คำนวณระยะเวลาชาร์จและปรับเวลาอีกช่องตามช่องเวลาที่ผู้ใช้แก้ไขล่าสุด
 function calc() {
-  let s = +$('start').value,
-      t = +$('target').value,
-      c = +$('capacity').value,
-      p = +$('power').value,
-      e = +$('eff').value;
+  const s = +$('start').value;
+  const t = +$('target').value;
+  const c = +$('capacity').value;
+  const p = +$('power').value;
+  const eff = +$('eff').value;
 
-  // อัปเดต label
-  $('startVal').textContent   = s + '%';
-  $('targetVal').textContent  = t + '%';
-  $('rangeText').textContent  = s + '% → ' + t + '%';
-  $('increase').textContent   = (t >= s ? '+' : '') + (t - s) + '%';
-  $('bar').style.width        = Math.max(0, Math.min(100, t - s)) + '%';
+  $('startVal').textContent  = s + '%';
+  $('targetVal').textContent = t + '%';
+  $('rangeText').textContent = s + '% → ' + t + '%';
+  $('increase').textContent  = (t >= s ? '+' : '') + (t - s) + '%';
+  $('bar').style.width       = Math.max(0, Math.min(100, t - s)) + '%';
 
-  // กรณี target <= start
   if (t <= s) {
     $('duration').textContent    = '—';
     $('finish').textContent      = 'เป้าหมายต้องสูงกว่าแบตเตอรี่เริ่มต้น';
@@ -228,68 +261,97 @@ function calc() {
     return;
   }
 
-  // กรณีค่าไม่ถูกต้อง
-  if (!c || !p || !e || c <= 0 || p <= 0 || e <= 0 || e > 100) {
+  if (!c || !p || !eff || c <= 0 || p <= 0 || eff <= 0 || eff > 100) {
     $('duration').textContent    = 'ตรวจสอบค่า';
     $('finish').textContent      = 'กรุณากรอกค่าความจุ กำลังไฟ และประสิทธิภาพให้ถูกต้อง';
+    $('energy').textContent      = '—';
+    $('inputEnergy').textContent = '—';
     $('warning').textContent     = '';
     return;
   }
 
-  // คำนวณ
-  let kwh  = c * (t - s) / 100;
-  let grid = kwh / (e / 100);
-  let mins = Math.round(grid / p * 60);
-  let h    = Math.floor(mins / 60);
-  let m    = mins % 60;
+  const kwh  = c * (t - s) / 100;
+  const grid = kwh / (eff / 100);
+  const mins = Math.round(grid / p * 60);
+  const h    = Math.floor(mins / 60);
+  const m    = mins % 60;
 
   $('duration').textContent    = (h ? h + ' ชม. ' : '') + String(m).padStart(2, '0') + ' นาที';
   $('energy').textContent      = fmt(kwh)  + ' kWh';
   $('inputEnergy').textContent = fmt(grid) + ' kWh';
   $('usedPower').textContent   = fmt(p)    + ' kW';
 
-  // คำนวณเวลาเสียบชาร์จ
-  let [hh, mm] = $('unplug').value.split(':').map(Number);
-  let finish   = hh * 60 + mm;
-  let start    = finish - mins;
-  let days     = Math.floor(start / 1440);
-  let clock    = ((start % 1440) + 1440) % 1440;
+  const startInput = $('chargeStart');
+  const unplugInput = $('unplug');
 
-  let dayLabel = days < 0 ? ' (วันก่อนหน้า)'
-               : days === 0 ? ' (วันเดียวกัน)'
-               : days === 1 ? ' (วันก่อนหน้า)'
-               : ' (' + days + ' วันก่อนหน้า)';
+  if (activeTimeField === 'start') {
+    // ยึดเวลาเริ่มชาร์จ แล้วคำนวณเวลาถอดสาย
+    const startMinutes = timeToMinutes(startInput.value);
+    if (startMinutes === null) {
+      $('finish').textContent = 'กรุณาระบุเวลาเริ่มชาร์จ';
+      $('warning').textContent = 'กรุณากรอกเวลาเริ่มชาร์จให้ถูกต้อง';
+      return;
+    }
+    const absoluteUnplug = startMinutes + mins;
+    const unplug = minutesToTime(absoluteUnplug);
+    unplugInput.value = unplug.value;
+    $('finish').textContent =
+      `เริ่มชาร์จ ${startInput.value} น. และถอดสาย ${unplug.clock} น.${dayText(Math.floor(absoluteUnplug / 1440))}`;
+  } else {
+    // ยึดเวลาถอดสาย แล้วคำนวณเวลาเริ่มชาร์จ
+    const unplugMinutes = timeToMinutes(unplugInput.value);
+    if (unplugMinutes === null) {
+      $('finish').textContent = 'กรุณาระบุเวลาถอดสายชาร์จ';
+      $('warning').textContent = 'กรุณากรอกเวลาถอดสายชาร์จให้ถูกต้อง';
+      return;
+    }
+    const absoluteStart = unplugMinutes - mins;
+    const start = minutesToTime(absoluteStart);
+    startInput.value = start.value;
+    $('finish').textContent =
+      `เริ่มชาร์จ ${start.clock} น.${dayText(Math.floor(absoluteStart / 1440))} และถอดสาย ${unplugInput.value} น.`;
+  }
 
-  $('finish').textContent =
-    'ควรเสียบชาร์จประมาณ ' +
-    String(Math.floor(clock / 60)).padStart(2, '0') + ':' +
-    String(clock % 60).padStart(2, '0') + ' น.' + dayLabel;
-
-  // Warning
   $('warning').textContent =
     p > 6.6
       ? 'กำลังไฟที่กรอกสูงกว่าค่าสูงสุด AC อ้างอิง 6.6 kW โปรดตรวจสอบสเปกอีกครั้ง'
       : 'ผลคำนวณเป็นค่าประมาณ การชาร์จจริงอาจใช้เวลาต่างออกไป';
 }
 
-// Bind event ของทุก input
+// เปลี่ยนเวลาเริ่มชาร์จ → ใช้เวลาเริ่มชาร์จเป็นตัวตั้ง
+$('chargeStart').addEventListener('input', () => {
+  activeTimeField = 'start';
+  calc();
+});
+
+// เปลี่ยนเวลาถอดสาย → ใช้เวลาถอดสายเป็นตัวตั้ง
+$('unplug').addEventListener('input', () => {
+  activeTimeField = 'unplug';
+  calc();
+});
+
+// เมื่อเปลี่ยนค่าการชาร์จอื่น ให้คงช่องเวลาที่ผู้ใช้แก้ไขล่าสุดเป็นตัวตั้ง
 ids.forEach(id => $(id).addEventListener('input', calc));
 
-// ปุ่ม Reset → กลับไปค่าเริ่มต้นของ ORA 5 Ultra
+// Reset → กลับไปค่าเริ่มต้นของ ORA 5 Ultra และยึดเวลาถอดสายเป็นตัวตั้ง
 $('reset').onclick = () => {
   $('carSelect').value = 'ora5';
-  updateCarSpecs('ora5');
+  $('capacity').value = carSpecs.ora5.battery;
+  $('power').value = carSpecs.ora5.maxAC;
+  $('specBattery').textContent = carSpecs.ora5.battery + ' kWh';
+  $('specPower').textContent = carSpecs.ora5.maxAC + ' kW';
   $('start').value  = 20;
   $('target').value = 80;
   $('eff').value    = 90;
   $('unplug').value = '07:00';
+  activeTimeField = 'unplug';
   calc();
 };
 
 // ปุ่ม Swap → สลับ start/target
 $('swap').onclick = () => {
-  let a = +$('start').value,
-      b = +$('target').value;
+  const a = +$('start').value;
+  const b = +$('target').value;
   if (b < 100) {
     $('start').value  = b;
     $('target').value = a;
@@ -297,8 +359,9 @@ $('swap').onclick = () => {
   }
 };
 
-// คำนวณครั้งแรกตอนโหลด
+// คำนวณครั้งแรกตอนโหลด โดยยึดเวลาถอดสาย 07:00 เป็นตัวตั้งเหมือนเวอร์ชันเดิม
 calc();
 </script>
 </body>
 </html>
+```
